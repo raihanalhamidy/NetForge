@@ -1,5 +1,8 @@
+import { mkdtemp, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createUiApp } from "../src/ui/server.js";
 
@@ -129,6 +132,75 @@ describe("NetForge UI Server API", () => {
   it("returns 204 No Content for /favicon.ico", async () => {
     const res = await fetch(`${baseUrl}/favicon.ico`);
     expect(res.status).toBe(204);
+  });
+
+  it("returns 400 when rendering isp_pppoe.njk without pppoe or ip_pools", async () => {
+    const basicYaml = [
+      "device:",
+      '  hostname: "RB-BASIC"',
+      '  vendor: "mikrotik"',
+      '  mgmt_ip: "192.168.88.2/24"',
+      "vlans:",
+      "  - id: 10",
+      '    name: "MGMT"',
+      "interfaces:",
+      "  trunk:",
+      '    - "ether1"',
+    ].join("\n");
+
+    const res = await fetch(`${baseUrl}/api/render`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        templatePath: "templates/mikrotik/isp_pppoe.njk",
+        yamlContent: basicYaml,
+      }),
+    });
+    const body = (await res.json()) as { success: boolean; error: string };
+
+    expect(res.status).toBe(400);
+    expect(body.success).toBe(false);
+    expect(body.error).toContain("isp_pppoe.njk");
+  });
+
+  it("falls back to bundled templates and samples when projectRoot is external", async () => {
+    const externalDir = await mkdtemp(path.join(os.tmpdir(), "netforge-ui-"));
+    const externalApp = createUiApp(externalDir);
+    let externalServer: Server | undefined;
+
+    try {
+      const externalUrl = await new Promise<string>((resolve) => {
+        externalServer = externalApp.listen(0, () => {
+          const { port } = externalServer!.address() as AddressInfo;
+          resolve(`http://127.0.0.1:${port}`);
+        });
+      });
+
+      const tplRes = await fetch(`${externalUrl}/api/templates`);
+      const tplBody = (await tplRes.json()) as {
+        success: boolean;
+        templates: string[];
+      };
+      expect(tplRes.status).toBe(200);
+      expect(tplBody.templates).toContain("templates/cisco/vlan_access.njk");
+
+      const sampleRes = await fetch(`${externalUrl}/api/samples`);
+      const sampleBody = (await sampleRes.json()) as {
+        success: boolean;
+        samples: Array<{ name: string }>;
+      };
+      expect(sampleRes.status).toBe(200);
+      expect(sampleBody.samples.some((s) => s.name === "cisco_vlan.yaml")).toBe(
+        true
+      );
+    } finally {
+      if (externalServer) {
+        await new Promise<void>((resolve, reject) => {
+          externalServer!.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
+      await rm(externalDir, { recursive: true, force: true });
+    }
   });
 });
 

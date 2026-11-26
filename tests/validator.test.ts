@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  getTemplateWarnings,
   NetworkValidationError,
   validateNetworkData,
+  validateTemplateRequirements,
 } from "../src/core/validator.js";
 
 function createValidData() {
@@ -165,6 +167,94 @@ describe("validateNetworkData", () => {
 
     expect(() => validateNetworkData(input)).toThrow(NetworkValidationError);
     expect(() => validateNetworkData(input)).toThrow(/ip_pools\.0\.ranges/);
+  });
+});
+
+describe("validateTemplateRequirements", () => {
+  it("fails for isp_pppoe.njk when pppoe and ip_pools are missing", () => {
+    const input = createValidData();
+
+    expect(() =>
+      validateTemplateRequirements("templates/mikrotik/isp_pppoe.njk", input)
+    ).toThrow(NetworkValidationError);
+    expect(() =>
+      validateTemplateRequirements("templates/mikrotik/isp_pppoe.njk", input)
+    ).toThrow(
+      /Template 'isp_pppoe\.njk' membutuhkan konfigurasi 'pppoe' dan 'ip_pools' di dalam YAML/
+    );
+  });
+
+  it("fails for isp_pppoe.njk when ip_pools is empty or pppoe is missing", () => {
+    const withEmptyPools = {
+      ...createValidData(),
+      ip_pools: [],
+      pppoe: {
+        service_name: "ISP-PPPOE",
+        interface: "vlan100",
+        profiles: [{ name: "10M", remote_pool: "pool-1" }],
+      },
+    };
+
+    expect(() =>
+      validateTemplateRequirements("isp_pppoe.njk", withEmptyPools)
+    ).toThrow(NetworkValidationError);
+
+    const withoutPppoe = {
+      ...createValidData(),
+      ip_pools: [{ name: "pool-1", ranges: "100.64.0.2-100.64.0.254" }],
+    };
+
+    expect(() =>
+      validateTemplateRequirements("templates/mikrotik/isp_pppoe.njk", withoutPppoe)
+    ).toThrow(NetworkValidationError);
+  });
+
+  it("passes for isp_pppoe.njk when pppoe and ip_pools are present and non-empty", () => {
+    const validPppoe = {
+      ...createValidData(),
+      ip_pools: [{ name: "pool-1", ranges: "100.64.0.2-100.64.0.254" }],
+      pppoe: {
+        service_name: "ISP-PPPOE",
+        interface: "vlan100",
+        profiles: [{ name: "10M", remote_pool: "pool-1" }],
+      },
+    };
+
+    expect(() =>
+      validateTemplateRequirements("templates/mikrotik/isp_pppoe.njk", validPppoe)
+    ).not.toThrow();
+  });
+
+  it("fails for gpon_profile.njk when olt block is missing or empty", () => {
+    const input = createValidData();
+
+    expect(() =>
+      validateTemplateRequirements("templates/olt/gpon_profile.njk", input)
+    ).toThrow(NetworkValidationError);
+    expect(() =>
+      validateTemplateRequirements("templates/olt/gpon_profile.njk", input)
+    ).toThrow(/Template 'gpon_profile\.njk' membutuhkan konfigurasi 'olt'/);
+
+    expect(() =>
+      validateTemplateRequirements("gpon_profile.njk", { ...input, olt: {} })
+    ).toThrow(NetworkValidationError);
+  });
+
+  it("passes for gpon_profile.njk when olt block is defined and emits warnings for omitted sub-blocks", () => {
+    const partialOlt = {
+      ...createValidData(),
+      olt: { vendor: "vsol" as const },
+    };
+
+    expect(() =>
+      validateTemplateRequirements("templates/olt/gpon_profile.njk", partialOlt)
+    ).not.toThrow();
+
+    const warnings = getTemplateWarnings(
+      "templates/olt/gpon_profile.njk",
+      partialOlt
+    );
+    expect(warnings).toHaveLength(3);
   });
 });
 

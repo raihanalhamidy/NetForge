@@ -2,7 +2,12 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import pc from "picocolors";
 import { parseConfigFile } from "../core/parser.js";
+import { findTemplatePath } from "../core/pathResolver.js";
 import { renderConfig } from "../core/renderer.js";
+import {
+  getTemplateWarnings,
+  validateTemplateRequirements,
+} from "../core/validator.js";
 
 /**
  * CLI options accepted by the `netforge build` command.
@@ -25,13 +30,22 @@ export async function handleBuildCommand(
       pc.cyan(`⏳ Memproses data konfigurasi dari: ${pc.bold(options.data)}`)
     );
     const parsedData = await parseConfigFile(options.data);
+    const resolvedTemplatePath = findTemplatePath(options.template);
+    if (!resolvedTemplatePath) {
+      throw new Error(`File template tidak ditemukan di: ${options.template}`);
+    }
+
+    validateTemplateRequirements(resolvedTemplatePath, parsedData);
+    for (const warning of getTemplateWarnings(resolvedTemplatePath, parsedData)) {
+      console.warn(pc.yellow(`⚠ ${warning}`));
+    }
 
     console.log(
       pc.cyan(
         `⚙  Me-render template ${pc.bold(options.template)} untuk ${pc.bold(parsedData.device.hostname)} (${parsedData.device.vendor})...`
       )
     );
-    const renderedConfig = await renderConfig(options.template, parsedData);
+    const renderedConfig = await renderConfig(resolvedTemplatePath, parsedData);
 
     if (options.output) {
       const resolvedOutput = path.resolve(options.output);

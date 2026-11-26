@@ -9,7 +9,7 @@ vlan {{ v.id }}
 {% endfor %}
 interface Vlan1
  description Management Interface
- ip address {{ device.mgmt_ip | ip_only }} {{ device.mgmt_ip | subnet_mask }}
+ ip address {{ device.mgmt_ip | cidrToIp }} {{ device.mgmt_ip | cidrToMask }}
  no shutdown
 !
 {% if device.gateway %}

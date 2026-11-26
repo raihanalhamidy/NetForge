@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { parseConfigFile } from "../src/core/parser.js";
-import { renderConfig, TemplateRenderError } from "../src/core/renderer.js";
+import {
+  cidrToIp,
+  cidrToMask,
+  renderConfig,
+  TemplateRenderError,
+} from "../src/core/renderer.js";
+import { NetworkValidationError } from "../src/core/validator.js";
 import type { NetworkData } from "../src/types/config.js";
 
 const mikrotikSample: NetworkData = {
@@ -150,6 +156,37 @@ describe("renderConfig", () => {
     expect(output).toContain(
       "service-port vlan 100 gpon 0/1 ont all gemport 1 multi-service user-vlan 100 rx-cttr 20M tx-cttr 20M"
     );
+  });
+
+  it("throws NetworkValidationError when rendering isp_pppoe.njk without pppoe or ip_pools", async () => {
+    await expect(
+      renderConfig("templates/mikrotik/isp_pppoe.njk", mikrotikSample)
+    ).rejects.toThrow(NetworkValidationError);
+  });
+
+  it("throws NetworkValidationError when rendering gpon_profile.njk without olt block", async () => {
+    await expect(
+      renderConfig("templates/olt/gpon_profile.njk", mikrotikSample)
+    ).rejects.toThrow(NetworkValidationError);
+  });
+});
+
+describe("CIDR filters (cidrToIp and cidrToMask)", () => {
+  it("extracts pure IPv4 address from CIDR strings", () => {
+    expect(cidrToIp("10.10.10.2/24")).toBe("10.10.10.2");
+    expect(cidrToIp("192.168.88.1/32")).toBe("192.168.88.1");
+    expect(cidrToIp("172.16.0.1")).toBe("172.16.0.1");
+  });
+
+  it("converts CIDR strings and prefix lengths into dotted-decimal subnet masks", () => {
+    expect(cidrToMask("10.10.10.2/24")).toBe("255.255.255.0");
+    expect(cidrToMask("/24")).toBe("255.255.255.0");
+    expect(cidrToMask("24")).toBe("255.255.255.0");
+    expect(cidrToMask("/28")).toBe("255.255.255.240");
+    expect(cidrToMask("/8")).toBe("255.0.0.0");
+    expect(cidrToMask("/32")).toBe("255.255.255.255");
+    expect(cidrToMask("/0")).toBe("0.0.0.0");
+    expect(cidrToMask("/33")).toBe("/33");
   });
 });
 

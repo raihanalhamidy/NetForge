@@ -1,3 +1,4 @@
+import path from "node:path";
 import { z } from "zod";
 import type { NetworkData } from "../types/config.js";
 
@@ -209,4 +210,77 @@ export function validateNetworkData(data: unknown): NetworkData {
   }
 
   return result.data;
+}
+
+/**
+ * Validates use-case specific fields required by a given Nunjucks template.
+ * Prevents silently rendering incomplete device scripts when optional blocks
+ * in {@link NetworkData} are missing or empty for specialized templates.
+ */
+export function validateTemplateRequirements(
+  templatePath: string,
+  data: NetworkData
+): void {
+  const templateName = path.basename(templatePath).toLowerCase();
+  const issues: string[] = [];
+
+  if (templateName === "isp_pppoe.njk") {
+    const hasPppoe = Boolean(data.pppoe) && data.pppoe!.profiles.length > 0;
+    const hasIpPools = Array.isArray(data.ip_pools) && data.ip_pools.length > 0;
+
+    if (!hasPppoe || !hasIpPools) {
+      const missingParts: string[] = [];
+      if (!hasPppoe) missingParts.push("'pppoe'");
+      if (!hasIpPools) missingParts.push("'ip_pools'");
+
+      issues.push(
+        `Template 'isp_pppoe.njk' membutuhkan konfigurasi 'pppoe' dan 'ip_pools' di dalam YAML (belum lengkap: ${missingParts.join(", ")})`
+      );
+    }
+  } else if (templateName === "gpon_profile.njk") {
+    const hasOlt =
+      Boolean(data.olt) && Object.keys(data.olt as object).length > 0;
+
+    if (!hasOlt) {
+      issues.push(
+        "Template 'gpon_profile.njk' membutuhkan konfigurasi 'olt' di dalam YAML"
+      );
+    }
+  }
+
+  if (issues.length > 0) {
+    throw new NetworkValidationError(issues);
+  }
+}
+
+/**
+ * Returns non-fatal warnings when optional sections expected by a template
+ * are omitted from the YAML data.
+ */
+export function getTemplateWarnings(
+  templatePath: string,
+  data: NetworkData
+): string[] {
+  const templateName = path.basename(templatePath).toLowerCase();
+  const warnings: string[] = [];
+
+  if (templateName === "gpon_profile.njk" && data.olt) {
+    if (!data.olt.dba_profiles || data.olt.dba_profiles.length === 0) {
+      warnings.push(
+        "Bagian 'olt.dba_profiles' kosong; blok DBA Bandwidth Profile tidak akan di-render."
+      );
+    }
+    if (!data.olt.ont_profiles || data.olt.ont_profiles.length === 0) {
+      warnings.push(
+        "Bagian 'olt.ont_profiles' kosong; blok ONT Line/Service Profile tidak akan di-render."
+      );
+    }
+    if (!data.olt.pon_ports || data.olt.pon_ports.length === 0) {
+      warnings.push(
+        "Bagian 'olt.pon_ports' kosong; blok PON Service-Port tidak akan di-render."
+      );
+    }
+  }
+
+  return warnings;
 }

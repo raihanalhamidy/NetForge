@@ -3,6 +3,8 @@ import { constants } from "node:fs";
 import path from "node:path";
 import nunjucks from "nunjucks";
 import type { NetworkData } from "../types/config.js";
+import { findTemplatePath } from "./pathResolver.js";
+import { validateTemplateRequirements } from "./validator.js";
 
 /**
  * Error thrown when loading or rendering a Nunjucks template fails.
@@ -14,18 +16,36 @@ export class TemplateRenderError extends Error {
   }
 }
 
-function extractIpFromCidr(value: string): string {
-  const [ip] = value.split("/");
-  return ip ?? value;
+/**
+ * Extracts the IPv4 address portion from a CIDR string (e.g. `"10.10.10.2/24"` -> `"10.10.10.2"`).
+ */
+export function cidrToIp(value: string): string {
+  const trimmed = value.trim();
+  const [ip] = trimmed.split("/");
+  return ip ?? trimmed;
 }
 
-function cidrToNetmask(value: string): string {
-  const parts = value.split("/");
-  if (parts.length !== 2) {
+/**
+ * Converts a CIDR string or prefix length (e.g. `"10.10.10.2/24"` or `"/24"`)
+ * into a dotted-decimal IPv4 subnet mask (e.g. `"255.255.255.0"`).
+ */
+export function cidrToMask(value: string): string {
+  const trimmed = value.trim();
+  let prefixRaw: string;
+
+  if (trimmed.includes("/")) {
+    const parts = trimmed.split("/");
+    if (parts.length !== 2 || parts[1].trim().length === 0) {
+      return value;
+    }
+    prefixRaw = parts[1].trim();
+  } else if (/^\d+$/.test(trimmed)) {
+    prefixRaw = trimmed;
+  } else {
     return value;
   }
 
-  const prefix = Number(parts[1]);
+  const prefix = Number(prefixRaw);
   if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
     return value;
   }
@@ -50,8 +70,11 @@ function createNunjucksEnv(templateDir: string): nunjucks.Environment {
     lstripBlocks: true,
   });
 
-  env.addFilter("ip_only", extractIpFromCidr);
-  env.addFilter("subnet_mask", cidrToNetmask);
+  env.addFilter("cidrToIp", cidrToIp);
+  env.addFilter("cidrToMask", cidrToMask);
+  // Keep legacy filter aliases for backward compatibility with existing templates.
+  env.addFilter("ip_only", cidrToIp);
+  env.addFilter("subnet_mask", cidrToMask);
 
   return env;
 }
@@ -63,7 +86,13 @@ export async function renderConfig(
   templatePath: string,
   data: NetworkData
 ): Promise<string> {
-  const resolvedPath = path.resolve(templatePath);
+  const resolvedPath = findTemplatePath(templatePath);
+
+  if (!resolvedPath) {
+    throw new TemplateRenderError(
+      `File template tidak ditemukan di: ${templatePath}`
+    );
+  }
 
   try {
     await access(resolvedPath, constants.F_OK);
@@ -73,6 +102,8 @@ export async function renderConfig(
       { cause: error }
     );
   }
+
+  validateTemplateRequirements(resolvedPath, data);
 
   const templateDir = path.dirname(resolvedPath);
   const templateName = path.basename(resolvedPath);
@@ -88,4 +119,3 @@ export async function renderConfig(
     );
   }
 }
-
